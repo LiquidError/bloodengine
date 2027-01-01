@@ -1,5 +1,7 @@
 # BloodEngine Standardized CLI & Runtime Configuration Contract
 
+The optional [llama.cpp CUDA adapter](LLAMA-CUDA.md) accepts a subset of these flags for raw GGUF completions. Select it with `run --backend llama-cuda --engine-lib <absolute path>`. The native engine settings below apply to the three ABI v2 backends.
+
 All three BloodEngine backends — **Metal** (`pkg/metal`), **CUDA Spark** (`pkg/cuda_spark` / `1×–4× GB10`), and **CUDA Blackwell** (`pkg/cuda_blackwell` / `GB300`, `B300`, `B200`, `RTX PRO 6000`) — share ONE canonical set of user-facing flags, environment overrides, and `auto` defaults so workflows are 100% seamless across Apple Silicon Macs, DGX Spark clusters, and datacenter Blackwell nodes.
 
 ---

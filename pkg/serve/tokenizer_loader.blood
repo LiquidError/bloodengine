@@ -32,6 +32,7 @@ pub enum TokenizerSplitBehavior {
 pub enum TokenizerSplitPattern {
     Cl100kLlama3,
     Qwen2IndividualDigit,
+    Qwen35IndividualDigit,
     O200k,
     Gpt2,
     WhitespaceRun,
@@ -229,6 +230,7 @@ priv fn classify_hf_split_regex(rx: str) -> TokenizerSplitPattern {
             return .Gpt2
         }
         if rx.contains("\\p{N}") || rx.contains("[0-9]") {
+            if rx.contains("\\p{M}") { return .Qwen35IndividualDigit }
             return .Qwen2IndividualDigit
         }
         if rx.contains("[^\\r\\n\\p{L}\\p{N}]") {
@@ -1613,10 +1615,15 @@ priv fn scan_hf_whitespace_branch(raw: [u8], pos: u64, split_newlines: bool) -> 
     cur
 }
 
+@inline
+priv fn is_bpe_letter(cp: u32, include_marks: bool) -> bool {
+    is_unicode_letter(cp) || (include_marks && is_unicode_mark(cp))
+}
+
 /// Native UTF-8 scanner for `cl100k` / Llama-3 / DeepSeek / GLM (`max_digits = 3`) and
 /// Qwen2 / Qwen3 / Qwen4 (`max_digits = 1`):
 /// `(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,max_digits}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+`
-priv fn scan_cl100k_or_qwen_into(text: str, max_digits: u64, mut out: Vec<str>) {
+priv fn scan_cl100k_or_qwen_into(text: str, max_digits: u64, include_marks: bool, mut out: Vec<str>) {
     let raw: [u8] = text
     let n = raw.len()
     let pos: u64 = 0u64
@@ -1634,11 +1641,11 @@ priv fn scan_cl100k_or_qwen_into(text: str, max_digits: u64, mut out: Vec<str>) 
         let len0 = dec0.1
 
         // 2. `[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+`
-        if is_unicode_letter_or_mark(cp0) {
+        if is_bpe_letter(cp0, include_marks) {
             let end = pos + len0
             while end < n {
                 let d = decode_utf8_scalar_at(raw, end)
-                if !is_unicode_letter_or_mark(d.0) {
+                if !is_bpe_letter(d.0, include_marks) {
                     break
                 }
                 end += d.1
@@ -1649,11 +1656,11 @@ priv fn scan_cl100k_or_qwen_into(text: str, max_digits: u64, mut out: Vec<str>) 
         }
         if !is_unicode_newline(cp0) && !is_unicode_number(cp0) && (pos + len0) < n {
             let dec1 = decode_utf8_scalar_at(raw, pos + len0)
-            if is_unicode_letter_or_mark(dec1.0) {
+            if is_bpe_letter(dec1.0, include_marks) {
                 let end = pos + len0 + dec1.1
                 while end < n {
                     let d = decode_utf8_scalar_at(raw, end)
-                    if !is_unicode_letter_or_mark(d.0) {
+                    if !is_bpe_letter(d.0, include_marks) {
                         break
                     }
                     end += d.1
@@ -1685,11 +1692,11 @@ priv fn scan_cl100k_or_qwen_into(text: str, max_digits: u64, mut out: Vec<str>) 
         let p_start = if cp0 == 32u32 && (pos + 1u64) < n { pos + 1u64 } else { pos }
         if p_start < n {
             let dp = decode_utf8_scalar_at(raw, p_start)
-            if !is_unicode_whitespace(dp.0) && !is_unicode_letter_or_mark(dp.0) && !is_unicode_number(dp.0) {
+            if !is_unicode_whitespace(dp.0) && !is_bpe_letter(dp.0, include_marks) && !is_unicode_number(dp.0) {
                 let end = p_start + dp.1
                 while end < n {
                     let d = decode_utf8_scalar_at(raw, end)
-                    if is_unicode_whitespace(d.0) || is_unicode_letter_or_mark(d.0) || is_unicode_number(d.0) {
+                    if is_unicode_whitespace(d.0) || is_bpe_letter(d.0, include_marks) || is_unicode_number(d.0) {
                         break
                     }
                     end += d.1
@@ -2204,15 +2211,18 @@ priv fn apply_single_pretokenizer_step(
                 match pattern {
                     .Cl100kLlama3 => {
                         if behavior == .Isolated && !invert {
-                            scan_cl100k_or_qwen_into(text, 3u64, mut out)
+                            scan_cl100k_or_qwen_into(text, 3u64, true, mut out)
                         } else {
                             let tmp: Vec<str> = []
-                            scan_cl100k_or_qwen_into(text, 3u64, mut tmp)
+                            scan_cl100k_or_qwen_into(text, 3u64, true, mut tmp)
                             for t in move tmp { out.push(move t) }
                         }
                     },
                     .Qwen2IndividualDigit => {
-                        scan_cl100k_or_qwen_into(text, 1u64, mut out)
+                        scan_cl100k_or_qwen_into(text, 1u64, false, mut out)
+                    },
+                    .Qwen35IndividualDigit => {
+                        scan_cl100k_or_qwen_into(text, 1u64, true, mut out)
                     },
                     .O200k => {
                         scan_o200k_regex_into(text, mut out)

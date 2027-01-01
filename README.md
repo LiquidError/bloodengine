@@ -189,14 +189,18 @@ BloodEngine resolves weight formats **strictly per projection** from actual tens
 
 ## Quickstart
 
+For an optional **Windows / Linux llama.cpp CUDA** path, see [LLAMA-CUDA.md](docs/LLAMA-CUDA.md).
+This supports standalone GGUF greedy completions with `run --backend llama-cuda`.
+Use `tokenize --model FILE --prompt TEXT` to inspect input IDs without running inference.
+
 ### 1. Build & Verify the Blood Workspace (`macOS` & `Linux`)
 
 ```sh
-# Install Blood v0.0.28 toolchain
+# Install the workspace-pinned Blood v0.0.30 toolchain
 curl -fsSL https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.sh | sh
 export PATH="$HOME/.blood/bin:$PATH"
 
-# Typecheck, zero-warning lint, run all 223 workspace tests, and compile the CLI
+# Typecheck, lint, run workspace tests and compile the CLI
 blood check
 blood lint
 blood test --show-output

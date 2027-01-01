@@ -1,0 +1,37 @@
+namespace bloodengine.llama_cuda
+
+pub extern service LlamaSys {
+    fn generate(
+        plugin: std.ffi.CStr,
+        model: std.ffi.CStr,
+        context: u32,
+        ids: [i32],
+        mut output: [i32],
+    ) -> i32 = "be_llama_generate"
+}
+
+/// One raw completion per CLI process, using Blood token IDs in both directions.
+pub fn generate(plugin: str, model: str, context: u32, ids: [i32], mut output: [i32]) -> i32 needs { LlamaSys } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(plugin) catch {
+            std.Malformed { .. } => { return -1i32 }
+        }
+        let file = std.ffi.CStr.from_str(model) catch {
+            std.Malformed { .. } => { return -1i32 }
+        }
+        LlamaSys.generate(path, file, context, ids, mut output)
+    }
+}
+
+pub fn describe_error(rc: i32) -> str {
+    match rc {
+        -1 => "invalid argument or context budget",
+        -2 => "cannot load plugin or runtime dependencies (use absolute --engine-lib)",
+        -3 => "missing be_llama_cuda_generate_v1 export",
+        -4 => "CUDA0 unavailable (check CUDA driver and runtime libraries)",
+        -5 => "failed to load GGUF on CUDA0",
+        -6 => "token ID outside model vocabulary",
+        -7 => "cannot create inference context",
+        _ => "decode failed",
+    }
+}
