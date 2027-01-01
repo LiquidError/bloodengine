@@ -81,6 +81,21 @@ test "cli model plan formats frontier hybrid kda and loop sparse families" {
     assert plan.contains("mla=true")
 }
 
+test "llama-cuda requires explicit plugin and raw completion options" {
+    provide { std.sys.Host } {
+        let good = parse_run_config(["run", "--backend", "llama-cuda", "--engine-lib", "/opt/plugin.so", "--model", "tiny.gguf", "--ids", "1,137,4097", "--gen", "17"], false)
+        assert good is .Ok(_)
+        let missing = parse_run_config(["run", "--backend", "llama-cuda", "--model", "tiny.gguf", "--prompt", "hi"], false)
+        assert missing is .Err(_)
+        let wrong = parse_run_config(["run", "--backend", "llama-cuda", "--engine-lib", "/opt/plugin.so", "--model", "tiny.gguf", "--ids", "1,-2"], false)
+        assert wrong is .Err(_)
+        let unsupported = parse_run_config(["run", "--backend", "llama-cuda", "--engine-lib", "/opt/plugin.so", "--model", "tiny.gguf", "--prompt", "hi", "--spec", "auto"], false)
+        assert unsupported is .Err(_)
+        let server = parse_run_config(["serve", "--backend", "llama-cuda", "--engine-lib", "/opt/plugin.so", "--model", "tiny.gguf"], true)
+        assert server is .Err(_)
+    }
+}
+
 test "standardized cross-backend CLI flags and legacy aliases parse cleanly" {
     provide { std.sys.Host } {
         let canonical = parse_run_config(

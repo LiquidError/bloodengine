@@ -7,6 +7,7 @@ Package {
     test_caps: [.Env, .Fs, .Stdio, .Net, .Process]
     deps: [
         Dep { name: "bloodengine.core" },
+        Dep { name: "bloodengine.llama_cuda", allow_ffi: true },
         Dep { name: "bloodengine.formats", caps: [.Fs] },
         Dep { name: "bloodengine.runtime" },
         Dep { name: "bloodengine.serve", caps: [.Fs, .Net] },

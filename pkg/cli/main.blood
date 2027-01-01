@@ -701,6 +701,40 @@ priv fn first_non_empty_env(names: [str]) -> str needs { std.sys.Env } {
     ""
 }
 
+// The optional adapter covers a narrow subset of the native engine flags.
+// Reject unsupported settings rather than implying they affected the output.
+priv fn llama_cuda_options(args: Vec<str>, cfg: CliRunConfig) -> Option<str> {
+    if args[0] != "run" { return .Some("llama-cuda supports run only") }
+    if cfg.ids_csv.is_empty() == cfg.prompt_text.is_empty() {
+        return .Some("provide exactly one of --prompt and --ids")
+    }
+    let explicit = false
+    let i = 1u64
+    while i < args.len() {
+        if i + 1u64 >= args.len() { return .Some("expected a flag and value") }
+        let flag = args[i]
+        let value = args[i + 1u64]
+        match flag {
+            "--model" | "--backend" | "--prompt" => {},
+            "--engine-lib" => { explicit = !value.is_empty() },
+            "--gen" | "--max-tokens" | "--max-context" | "--max-seq" => {
+                if parse_u32_or(value, 0u32) == 0u32 { return .Some("expected positive integer for ${flag}") }
+            },
+            "--ids" => {
+                for part in value.split(",") {
+                    if parse_u32_or(part, 2147483648u32) > 2147483647u32 {
+                        return .Some("expected comma-separated nonnegative token IDs")
+                    }
+                }
+            },
+            _ => { return .Some("llama-cuda does not support '${flag}'") },
+        }
+        i += 2u64
+    }
+    if !explicit { return .Some("llama-cuda requires an explicit absolute --engine-lib path") }
+    .None
+}
+
 /// Parse standardized CLI flags, legacy aliases, positional legacy arguments, and BE_* env defaults.
 pub fn parse_run_config(args: Vec<str>, is_serve: bool) -> Result<CliRunConfig, str> needs { std.sys.Env } {
     let env_exp_offload = std.sys.Env.var("BE_EXPERT_OFFLOAD") ?? "auto"
@@ -1254,6 +1288,9 @@ pub fn parse_run_config(args: Vec<str>, is_serve: bool) -> Result<CliRunConfig, 
             return .Err("missing required --model <path>")
         }
     }
+    if cfg.backend == "llama-cuda" {
+        if llama_cuda_options(args, cfg) is .Some(message) { return .Err(message) }
+    }
     .Ok(cfg)
 }
 
@@ -1618,7 +1655,17 @@ pub fn build_spark_opts_v2_from_cli(cfg: CliRunConfig) -> bloodengine.cuda.spark
     opts
 }
 
+priv fn format_token_ids(ids: [i32]) -> str {
+    let line = "TOKENS="
+    for i in 0..ids.len() {
+        if i > 0 { line.push(",") }
+        line.push("${ids[i]}")
+    }
+    line
+}
+
 priv fn run_native_generate(args: Vec<str>) -> u8 needs {
+    bloodengine.llama_cuda.LlamaSys,
     std.sys.Env,
     std.sys.Fs,
     std.sys.Stdio,
@@ -1657,7 +1704,37 @@ priv fn run_native_generate(args: Vec<str>) -> u8 needs {
         write_line("Error: empty prompt token IDs list (pass --ids <csv> or --prompt <text> with a model carrying a tokenizer or .gguf)")?
         return 2u8
     }
+    if args[0] == "tokenize" {
+        if !cfg.ids_csv.is_empty() {
+            write_line("tokenize requires --prompt and does not accept --ids")?
+            return 2u8
+        }
+        write_line(format_token_ids(prompt))?
+        return 0u8
+    }
     let max_toks = if cfg.gen_tokens == 0u32 { 24u32 } else { cfg.gen_tokens }
+
+    if cfg.backend == "llama-cuda" {
+        let context = if cfg.max_context == 0u32 { 8192u32 } else { cfg.max_context }
+        if context > 2147483647u32 || prompt.len() + max_toks.to_u64() > context.to_u64() {
+            write_line("Error: prompt and generation must fit --max-context")?
+            return 2u8
+        }
+        let output: Vec<i32> = Vec.filled(max_toks.to_u64(), 0i32)
+        let n = bloodengine.llama_cuda.generate(cfg.metal_dylib, cfg.model, context, prompt, mut output)
+        if n < 0i32 || n.to_u64() > output.len() {
+            let msg = bloodengine.llama_cuda.describe_error(n)
+            write_line("Error: llama-cuda: ${msg} (${n})")?
+            return 1u8
+        }
+        let result = output.slice(0u64, n.to_u64())
+        write_line(format_token_ids(result))?
+        if tok_loaded is .Some(tok) {
+            let decoded = tok.decode_all(result, true)
+            write_line("TEXT=${decoded}")?
+        }
+        return 0u8
+    }
 
     // Attach cross-backend C ABI v2 (Metal dylib on macOS, CUDA Spark / Blackwell .so on Linux)
     // whenever --engine-lib is provided or a native engine v2 library resolves cleanly.
@@ -2916,6 +2993,7 @@ priv fn print_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     write_line("  bloodengine roofline                      Print hardware-first physical rooflines for all 3 engines")?
     write_line("  bloodengine selftest                      Run live unaligned GPU quant/INT8-KV/RoPE/MoE parity suite")?
     write_line("  bloodengine serve [--port 8080] [--smoke] Start 5-door HTTP/1.1+SSE server (OpenAI/Responses/Anthropic/Ollama)")?
+    write_line("  bloodengine tokenize --model <path> --prompt <text>  Print input IDs without GPU initialization")?
     write_line("  bloodengine run --model <path> [flags]    Run native end-to-end GPU inference (standardized docs/CLI-FLAGS.md)")?
     write_line("  bloodengine inspect <file>                Inspect safetensors, GGUF, or config.json (KV + sharding plan)")?
     write_line("  bloodengine plan <config.json>            Print KV cache, sharding, and SpecDec plan for a model config")?
@@ -2954,7 +3032,7 @@ priv fn print_help() needs { std.sys.Stdio } fails { std.sys.IoError } {
     write_line("  --metal-aot <on|off>            Apple Silicon Metal AOT metallib cache (default on)")?
     write_line("  --emulate-no-nax                Force Metal 3 simdgroup_half8x8 path on M5 hardware")?
     write_line("  --engine-lib <path>             Explicit native engine lib (--metal-dylib / --spark-so; env BLOODENGINE_ENGINE_LIB)")?
-    write_line("  --backend <mode>                auto|metal|spark|cuda|blackwell")?
+    write_line("  --backend <mode>                auto|metal|spark|cuda|blackwell|llama-cuda (run only, explicit --engine-lib)")?
     write_line("  --diffusion-bin <path>          Optional native image diffusion binary (BE_DIFFUSION_BIN)")?
     write_line("  --audio-bin <path>              Optional native audio transcription binary (BE_AUDIO_BIN)")?
     write_line("  --tts-bin <path>                Optional native speech synthesis binary (BE_TTS_BIN)")?
@@ -2968,6 +3046,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
         std.sys.Host,
         bloodengine.metal.MetalSys,
         bloodengine.metal.MetalV2Sys,
+        bloodengine.llama_cuda.LlamaSys,
         bloodengine.metal.MlxCSys,
         bloodengine.cuda.spark.SparkSys,
         bloodengine.cuda.blackwell.BlackwellSys,
@@ -2989,7 +3068,7 @@ pub fn main() -> u8 fails { std.sys.IoError } {
             },
             "selftest" => run_selftest()?,
             "serve" => run_serve_command(args)?,
-            "run" => run_native_generate(args)?,
+            "run" | "tokenize" => run_native_generate(args)?,
             "inspect" | "plan" => {
                 if args.len() < 2 {
                     write_line("usage: bloodengine ${cmd} <path.safetensors|path.gguf|config.json>")?

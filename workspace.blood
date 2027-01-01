@@ -12,6 +12,7 @@ Workspace {
         "pkg/metal",
         "pkg/cuda_spark",
         "pkg/cuda_blackwell",
+        "pkg/llama_cuda",
         "pkg/cli",
     ]
 }

@@ -1,0 +1,38 @@
+cmake_minimum_required(VERSION 3.24)
+project(bloodengine_llama_cuda LANGUAGES CXX)
+
+# Compile against the exact headers used to build the shared runtime.
+set(LLAMA_SOURCE "" CACHE PATH "llama.cpp b13880 source directory")
+set(LLAMA_BIN "" CACHE PATH "Directory containing shared llama, ggml and CUDA libraries")
+if(NOT EXISTS "${LLAMA_SOURCE}/include/llama.h" OR NOT IS_DIRECTORY "${LLAMA_BIN}")
+    message(FATAL_ERROR "Set LLAMA_SOURCE and LLAMA_BIN (see docs/LLAMA-CUDA.md)")
+endif()
+
+add_library(bloodengine_llama_cuda SHARED generate.cpp)
+target_compile_features(bloodengine_llama_cuda PRIVATE cxx_std_17)
+target_include_directories(bloodengine_llama_cuda PRIVATE "${LLAMA_SOURCE}/include" "${LLAMA_SOURCE}/ggml/include")
+foreach(component llama ggml ggml-base)
+    if(MSVC)
+        # Windows release archives ship DLLs without import libraries.
+        find_program(DUMPBIN dumpbin REQUIRED)
+        set(dll "${LLAMA_BIN}/${component}.dll")
+        execute_process(COMMAND "${DUMPBIN}" /nologo /exports "${dll}"
+                        OUTPUT_VARIABLE exports COMMAND_ERROR_IS_FATAL ANY)
+        string(REGEX MATCHALL "[0-9A-Fa-f]+ +[0-9A-Fa-f]+ +[0-9A-Fa-f]+ +(llama|ggml)_[A-Za-z0-9_]+" entries "${exports}")
+        set(def "${CMAKE_CURRENT_BINARY_DIR}/${component}.def")
+        set(implib "${CMAKE_CURRENT_BINARY_DIR}/${component}.lib")
+        file(WRITE "${def}" "LIBRARY ${component}.dll\nEXPORTS\n")
+        foreach(entry IN LISTS entries)
+            string(REGEX REPLACE "^.* +" "" symbol "${entry}")
+            file(APPEND "${def}" "${symbol}\n")
+        endforeach()
+        execute_process(COMMAND "${CMAKE_AR}" /nologo /machine:x64 "/def:${def}" "/out:${implib}"
+                        COMMAND_ERROR_IS_FATAL ANY)
+        target_link_libraries(bloodengine_llama_cuda PRIVATE "${implib}")
+    else()
+        find_library(${component}_LIB NAMES ${component} PATHS "${LLAMA_BIN}" NO_DEFAULT_PATH REQUIRED)
+        target_link_libraries(bloodengine_llama_cuda PRIVATE "${${component}_LIB}")
+    endif()
+endforeach()
+set_target_properties(bloodengine_llama_cuda PROPERTIES INSTALL_RPATH "$ORIGIN")
+install(TARGETS bloodengine_llama_cuda RUNTIME DESTINATION . LIBRARY DESTINATION .)

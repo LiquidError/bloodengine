@@ -379,7 +379,23 @@ test "gguf embedded tokenizer extraction and to_hf_tokenizer_json bpe and unigra
         let v_cur = m_cur.field("vocab")?
         assert (v_cur.u64_or("hi", 999u64) ?? 999u64) == 5u64
         let pt_cur = cur.field("pre_tokenizer")?
-        assert (pt_cur.str_or("type", "") ?? "") == "ByteLevel"
+        assert (pt_cur.str_or("type", "") ?? "") == "Sequence"
+        let steps = pt_cur.field("pretokenizers")?
+        let split = steps.index(0)?
+        assert split.field("pattern")?.field("Regex")?.as_str()?.contains("\\p{N}")
+        assert !steps.index(1)?.field("use_regex")?.as_bool()?
+        assert !split.field("pattern")?.field("Regex")?.as_str()?.contains("\\p{M}")
+        disk_gtok.pre = "qwen35"
+        let q35 = to_hf_tokenizer_json(disk_gtok)
+        let qcur = std.json.Cursor.new(std.bytes.of_str(q35))
+        let qs = qcur.field("pre_tokenizer")?.field("pretokenizers")?.index(0)?
+        assert qs.field("pattern")?.field("Regex")?.as_str()?.contains("\\p{M}")
+        disk_gtok.pre = "gpt-2"
+        let generic = to_hf_tokenizer_json(disk_gtok)
+        let generic_cur = std.json.Cursor.new(std.bytes.of_str(generic))
+        let simple = generic_cur.field("pre_tokenizer")?
+        assert simple.field("type")?.as_str()? == "ByteLevel"
+        assert simple.field("use_regex")?.as_bool()?
         let pp_cur = cur.field("post_processor")?
         assert (pp_cur.str_or("type", "") ?? "") == "TemplateProcessing"
 

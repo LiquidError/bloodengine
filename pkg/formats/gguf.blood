@@ -1017,13 +1017,38 @@ pub fn to_hf_tokenizer_json(gtok: GgufEmbeddedTokenizer) -> str {
         w.end_object()
     } else {
         let add_sp = gtok.add_space_prefix ?? false
+        // Qwen splits before byte mapping. Running GPT-2 splitting a second time
+        // loses merges across punctuation, identifiers and consecutive newlines.
+        let qwen = gtok.pre == "qwen2" || gtok.pre == "qwen35"
         w.key("pre_tokenizer")
+        if qwen {
+            let word = if gtok.pre == "qwen35" { "[\\p{L}\\p{M}]" } else { "\\p{L}" }
+            let mark = if gtok.pre == "qwen35" { "\\p{M}" } else { "" }
+            let rx = "(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\\r\\n\\p{L}\\p{N}]?${word}+|\\p{N}| ?[^\\s\\p{L}${mark}\\p{N}]+[\\r\\n]*|\\s*[\\r\\n]+|\\s+(?!\\S)|\\s+"
+            w.begin_object()
+            w.field_str("type", "Sequence")
+            w.key("pretokenizers")
+            w.begin_array()
+            w.begin_object()
+            w.field_str("type", "Split")
+            w.key("pattern")
+            w.begin_object()
+            w.field_str("Regex", rx)
+            w.end_object()
+            w.field_str("behavior", "Isolated")
+            w.field_bool("invert", false)
+            w.end_object()
+        }
         w.begin_object()
         w.field_str("type", "ByteLevel")
         w.field_bool("add_prefix_space", add_sp)
         w.field_bool("trim_offsets", true)
-        w.field_bool("use_regex", true)
+        w.field_bool("use_regex", !qwen)
         w.end_object()
+        if qwen {
+            w.end_array()
+            w.end_object()
+        }
 
         w.key("decoder")
         w.begin_object()
