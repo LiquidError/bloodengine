@@ -34,6 +34,8 @@ if ($LASTEXITCODE -or ($raw -join ' ') -notmatch 'llama-cuda: CUDA0' -or
 }
 $line = $raw | Where-Object { $_ -match '^TOKENS=\d+(,\d+)*$' }
 if (!$line) { throw 'No tokens generated' }
+# Exercise Windows paths written with forward slashes as well as native ones.
+if ($IsWindows) { $opt[1] = $lib.Replace('\', '/') }
 $direct = & $Engine @base @opt --ids $ids 2>&1
 if ($LASTEXITCODE -or $direct -cnotcontains $line) { throw 'Raw token and text inputs diverged' }
 $raw | Where-Object { $_ -match 'llama-cuda: CUDA0|offloaded .* layers to GPU|^TOKENS=|^TEXT=' }

@@ -21,6 +21,11 @@ int32_t be_llama_generate(const char *plugin, const char *model, uint32_t contex
     WCHAR path[32768];
     if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, plugin, -1, path, 32768))
         return BE_LLAMA_LOAD;
+    // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR needs native separators when resolving
+    // sibling DLLs, even for an otherwise valid absolute path from a shell.
+    for (WCHAR *p = path; *p; ++p) {
+        if (*p == L'/') *p = L'\\';
+    }
     HMODULE handle = LoadLibraryExW(path, NULL,
         LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
     if (!handle) return BE_LLAMA_LOAD;
